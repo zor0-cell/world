@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Cards UX - Repeat Fix</title>
+    <style>
+        :root {
+            --bg: #f8faff;
+            --accent: #6366f1;
+            --text: #1e293b;
+            --success: #10b981;
+            --danger: #ef4444;
+            --card-bg: #ffffff;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            min-height: 100vh;
+        }
+
+        .container { width: 100%; max-width: 440px; padding: 24px; }
+
+        h1 { font-size: 28px; margin-bottom: 20px; }
+
+        /* Папки */
+        .folder {
+            background: var(--card-bg);
+            padding: 20px;
+            border-radius: 20px;
+            margin-bottom: 16px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: pointer;
+            transition: 0.2s;
+            border: 1px solid transparent;
+        }
+        .folder:hover { border-color: var(--accent); transform: translateY(-2px); }
+
+        .folder-actions { display: flex; gap: 15px; }
+        .icon-btn { background: none; border: none; font-size: 20px; cursor: pointer; padding: 5px; }
+
+        /* Карточка */
+        .card-wrapper { perspective: 1000px; height: 280px; margin: 20px 0; }
+        .card {
+            width: 100%; height: 100%; position: relative;
+            transform-style: preserve-3d; transition: transform 0.5s;
+            cursor: pointer;
+        }
+        .card.is-flipped { transform: rotateY(180deg); }
+        .card-face {
+            position: absolute; width: 100%; height: 100%;
+            backface-visibility: hidden; border-radius: 30px;
+            display: flex; align-items: center; justify-content: center;
+            background: white; box-shadow: 0 15px 30px rgba(0,0,0,0.05);
+            font-size: 28px; font-weight: 700; text-align: center; padding: 20px; box-sizing: border-box;
+        }
+        .card-back { background: var(--accent); color: white; transform: rotateY(180deg); }
+
+        /* Прогресс */
+        .progress-bar { width: 100%; height: 8px; background: #e2e8f0; border-radius: 10px; margin: 10px 0; overflow: hidden; }
+        .progress-fill { height: 100%; background: var(--success); width: 0%; transition: 0.3s; }
+
+        .hidden { display: none !important; }
+        .btn { border: none; border-radius: 12px; padding: 14px; font-weight: 600; cursor: pointer; width: 100%; font-family: inherit; }
+        .btn-primary { background: var(--accent); color: white; margin-top: 10px; }
+        .btn-ghost { background: #eef2ff; color: var(--accent); margin-bottom: 20px; }
+        
+        .actions { display: flex; gap: 15px; margin-top: 10px; }
+        .act-btn { flex: 1; height: 65px; border-radius: 20px; border: none; color: white; font-size: 24px; cursor: pointer; transition: 0.2s; }
+        .act-btn:active { transform: scale(0.9); }
+
+        input, textarea { width: 100%; padding: 14px; border-radius: 12px; border: 1px solid #ddd; margin-bottom: 15px; font-family: inherit; box-sizing: border-box; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div id="view-home">
+        <h1>Мои словари</h1>
+        <div id="folders-list"></div>
+        <button class="btn btn-primary" onclick="show('view-add')">+ Создать новую тему</button>
+    </div>
+
+    <div id="view-add" class="hidden">
+        <button class="btn btn-ghost" onclick="show('view-home')">← Назад</button>
+        <h2>Новая тема</h2>
+        <input type="text" id="new-folder-name" placeholder="Название (например: Семья)">
+        <textarea id="new-words" rows="5" placeholder="Apple - Яблоко&#10;Home - Дом"></textarea>
+        <button class="btn btn-primary" onclick="saveFolder()">Сохранить папку</button>
+    </div>
+
+    <div id="view-learn" class="hidden">
+        <button class="btn btn-ghost" onclick="show('view-home')">← В меню</button>
+        <h3 id="learn-title" style="margin:0">Тема</h3>
+        <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
+        <p id="progress-text" style="font-size: 14px; color: #64748b; margin-bottom: 20px;">0 / 0</p>
+
+        <div class="card-wrapper" onclick="document.getElementById('main-card').classList.toggle('is-flipped')">
+            <div class="card" id="main-card">
+                <div class="card-face"><div id="word-eng">...</div></div>
+                <div class="card-face card-back"><div id="word-ru">...</div></div>
+            </div>
+        </div>
+
+        <div class="actions">
+            <button class="act-btn" style="background: var(--danger)" onclick="handleAnswer(false)">✕</button>
+            <button class="act-btn" style="background: var(--success)" onclick="handleAnswer(true)">✓ Знаю</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    let folders = JSON.parse(localStorage.getItem('my_words_db')) || [];
+    let currentFolder = null;
+    let currentStack = [];
+
+    function show(id) {
+        document.querySelectorAll('.container > div').forEach(div => div.classList.add('hidden'));
+        document.getElementById(id).classList.remove('hidden');
+        if (id === 'view-home') renderFolders();
+    }
+
+    function saveFolder() {
+        const name = document.getElementById('new-folder-name').value;
+        const text = document.getElementById('new-words').value;
+        if (!name || !text) return alert("Заполни поля!");
+
+        const words = text.split('\n').filter(line => line.includes('-')).map(line => {
+            const [eng, ru] = line.split('-').map(s => s.trim());
+            return { eng, ru, learned: false };
+        });
+
+        folders.push({ id: Date.now(), name, words });
+        localStorage.setItem('my_words_db', JSON.stringify(folders));
+        
+        document.getElementById('new-folder-name').value = '';
+        document.getElementById('new-words').value = '';
+        show('view-home');
+    }
+
+    function renderFolders() {
+        const list = document.getElementById('folders-list');
+        list.innerHTML = folders.length ? '' : '<p style="text-align:center; opacity:0.5;">Создайте свою первую папку со словами</p>';
+        
+        folders.forEach(f => {
+            const learnedCount = f.words.filter(w => w.learned).length;
+            list.innerHTML += `
+                <div class="folder" onclick="startLearning(${f.id})">
+                    <div>
+                        <b>${f.name}</b><br>
+                        <small>${learnedCount} / ${f.words.length} выучено</small>
+                    </div>
+                    <div class="folder-actions">
+                        <button class="icon-btn" title="Сбросить и повторить" onclick="resetAndRepeat(event, ${f.id})">🔄</button>
+                        <button class="icon-btn" title="Удалить" onclick="deleteFolder(event, ${f.id})">🗑️</button>
+                    </div>
+                </div>
+            `;
+        });
+    }
+
+    function deleteFolder(e, id) {
+        e.stopPropagation();
+        if(confirm('Удалить эту папку?')) {
+            folders = folders.filter(f => f.id !== id);
+            localStorage.setItem('my_words_db', JSON.stringify(folders));
+            renderFolders();
+        }
+    }
+
+    function resetAndRepeat(e, id) {
+        if(e) e.stopPropagation();
+        const f = folders.find(x => x.id === id);
+        f.words.forEach(w => w.learned = false);
+        localStorage.setItem('my_words_db', JSON.stringify(folders));
+        if(!e) { // Если вызвано не из кнопки, а автоматически
+            startLearning(id);
+        } else {
+            renderFolders();
+        }
+    }
+
+    function startLearning(id) {
+        currentFolder = folders.find(f => f.id === id);
+        currentStack = currentFolder.words.filter(w => !w.learned);
+
+        if (currentStack.length === 0) {
+            if (confirm("Все слова выучены! Начать заново?")) {
+                resetAndRepeat(null, id);
+            }
+            return;
+        }
+
+        document.getElementById('learn-title').textContent = currentFolder.name;
+        show('view-learn');
+        renderNextCard();
+    }
+
+    function renderNextCard() {
+        if (currentStack.length === 0) {
+            alert("Поздравляем! Сессия завершена.");
+            show('view-home');
+            return;
+        }
+
+        const card = document.getElementById('main-card');
+        card.classList.remove('is-flipped');
+        
+        const word = currentStack[0];
+        document.getElementById('word-eng').textContent = word.eng;
+        document.getElementById('word-ru').textContent = word.ru;
+
+        // Прогресс
+        const total = currentFolder.words.length;
+        const learned = currentFolder.words.filter(w => w.learned).length;
+        document.getElementById('progress-fill').style.width = (learned / total * 100) + '%';
+        document.getElementById('progress-text').textContent = `Выучено: ${learned} / ${total}`;
+    }
+
+    function handleAnswer(isCorrect) {
+        const word = currentStack.shift();
+
+        if (isCorrect) {
+            // Ищем оригинал в базе и помечаем
+            const original = currentFolder.words.find(w => w.eng === word.eng);
+            original.learned = true;
+            localStorage.setItem('my_words_db', JSON.stringify(folders));
+        } else {
+            // Если не знаем — в конец очереди
+            currentStack.push(word);
+        }
+
+        setTimeout(renderNextCard, 300);
+    }
+
+    renderFolders();
+</script>
+
+</body>
+</html>
